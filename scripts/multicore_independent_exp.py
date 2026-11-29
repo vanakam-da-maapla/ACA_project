@@ -15,7 +15,7 @@ Experiment 1 of the redone study, with ONE consistent setup for every core count
                     IPCP    L1D IPCP-L1   + L2 IPCP-L2      (ISCA'20, DPC-3)
                     Pythia  L1D IP-stride + L2 Pythia       (MICRO'21)
                     Bingo   L1D IP-stride + L2 Bingo        (HPCA'19, official Pythia-repo settings)
-  length          25M warm-up + 100M simulated instructions per core (every run)
+  length          25M warm-up + 150M simulated instructions per core (every run)
 
 Per mix and bandwidth, the 2 x 2 factorial for every prefetcher (8 runs; the two no-prefetcher runs are shared):
   plain LRU, no PF | UCP, no PF | PF on plain LRU | PF + UCP (= independent operation)
@@ -501,7 +501,7 @@ def main():
     ap.add_argument("--prefetchers", dest="pfs", default="pythia,ipcp,bingo", help="subset of %s" % ",".join(PFS))
     ap.add_argument("--mixes", default="", help="override mix counts, e.g. 4:40,8:30,16:20,32:15")
     ap.add_argument("--warmup", type=float, default=25, help="M instructions per core")
-    ap.add_argument("--sim", type=float, default=100, help="M instructions per core")
+    ap.add_argument("--sim", type=float, default=150, help="M instructions per core")
     ap.add_argument("--no-alone", action="store_true", help="skip the alone runs (no weighted / harmonic speedup)")
     ap.add_argument("--rate", type=float, default=0.35, help="first guess for the time estimate: minutes per M "
                     "instructions per core of a 4-core run (scaled by cores/4)")
