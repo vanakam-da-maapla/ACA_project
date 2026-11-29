@@ -181,10 +181,13 @@ EXPERIMENTS = {"ucp": ("ucp", "none"),
                # coord-controller tree: DPC-3 IPCP (prefetcher/ipcp_isca2020.l1d_pref + .l2c_pref) instead of Pythia
                "ucp_ipcp": ("ucp", "ipcp"),
                "ipcp": (None, "ipcp"),
-               "eq_ipcp": ("ucp", "ipcp")}
+               "eq_ipcp": ("ucp", "ipcp"),
+               # Bingo (HPCA'19) at L2, run on the Pythia/multi binary with config/bingo.ini (official Pythia settings)
+               "ucp_bingo": ("ucp", "bingo"),
+               "bingo": (None, "bingo")}
 EQUAL_PRESETS = {"eq": "ucp", "eq_pythia": "ucp_pythia", "eq_ipcp": "ucp_ipcp"}
 PREFETCHER_FILES = {"pythia": ("multi", "pythia"), "none": ("multi", "pythia"), "custom": ("multi", "pythia"),
-                    "ipcp": ("ipcp_isca2020", "ipcp_isca2020")}      # (L1D, L2C) prefetcher files of the binary
+                    "ipcp": ("ipcp_isca2020", "ipcp_isca2020"), "bingo": ("multi", "pythia")}      # (L1D, L2C) prefetcher files of the binary
 DEGREE_ENV = {"pythia": "PYTHIA_DEGREE_CAPS", "ipcp": "IPCP_DEGREE_CAPS"}     # preset -> the adaptive-UCP preset it freezes
 PYTHIA_ALONE_DEFAULT_REPL = "srrip"                          # LLC policy of 'pythia' / 'plain' unless --repl says otherwise
 ALL_EXPERIMENTS = ("ucp", "ucp_pythia", "pythia")            # what  --experiment all  runs, in this order
@@ -627,7 +630,7 @@ def write_mixes_csv(path, mixes, trace_dir, tinfo):
 # --------------------------------------------------------------------------
 KNOB_RE = {k: re.compile(r"^%s\s+(\d+)\s*$" % k, re.M)
            for k in ("num_cpus", "llc_set", "llc_way", "llc_size", "warmup_instructions",
-                     "simulation_instructions")}
+                     "simulation_instructions", "dram_channels")}
 
 
 def parse_config(text):
@@ -692,6 +695,8 @@ def check_config(cfg, args, warm, sim):
     """Return a list of problems (empty = geometry and lengths are as required)."""
     want = {"num_cpus": NCORES, "llc_set": args.llc_sets, "llc_way": args.llc_ways,
             "warmup_instructions": warm, "simulation_instructions": sim}
+    if getattr(args, "dram_channels", 0):
+        want["dram_channels"] = args.dram_channels
     bad = []
     for k, v in want.items():
         if cfg.get(k) != v:
@@ -706,7 +711,8 @@ def binary_name(args):
     """The knob binary (built only when an experiment uses +ways / +deg) has the suffix -knob; everything else runs on the
     original binary of its LLC policy."""
     l1d, l2c = PREFETCHER_FILES[getattr(args, "mode", None) or "pythia"]
-    return "%s-%s-%s-no-%s-%dcore-llc%ds%dw%s%s" % (args.bp, l1d, l2c, args.repl, NCORES, args.llc_sets, args.llc_ways,
+    return "%s-%s-%s-no-%s-%dcore-llc%ds%dw%s%s%s" % (args.bp, l1d, l2c, args.repl, NCORES, args.llc_sets, args.llc_ways,
+                                                    "-ch%d" % args.dram_channels if getattr(args, "dram_channels", 0) else "",
                                                     "-knob" if getattr(args, "needs_knob", False) else "",
                                                     "-" + args.bin_tag if getattr(args, "bin_tag", None) else "")
 
@@ -971,6 +977,18 @@ def build_binary(root, args):
         if n1 != 1 or n2 != 1:
             sys.exit("[ERROR] could not find single '#define LLC_SET/LLC_WAY' lines in inc/cache.h")
         cache_h.write_text(txt)
+        # --- DRAM channels (only in the copy); build_champsim.sh only rewrites the default 'DRAM_CHANNELS 1'
+        if getattr(args, "dram_channels", 0):
+            ch = args.dram_channels
+            champ_h = tmp / "inc/champsim.h"
+            ctxt = champ_h.read_text()
+            ctxt, c1 = re.subn(r"^#define\s+DRAM_CHANNELS\s+\d+", "#define DRAM_CHANNELS %d" % ch, ctxt, flags=re.M)
+            ctxt, c2 = re.subn(r"^#define\s+LOG2_DRAM_CHANNELS\s+\d+", "#define LOG2_DRAM_CHANNELS %d" % (ch.bit_length() - 1),
+                               ctxt, flags=re.M)
+            if c1 != 1 or c2 != 1:
+                sys.exit("[ERROR] could not find single '#define DRAM_CHANNELS / LOG2_DRAM_CHANNELS' lines in inc/champsim.h")
+            champ_h.write_text(ctxt)
+            print("[BUILD] DRAM channels = %d" % ch)
         # --- UCP derives its sampled-set range from NUM_CPUS*2048; it must follow LLC_SET
         repl_f = tmp / "replacement" / ("%s.llc_repl" % args.repl)
         rtxt = repl_f.read_text()
@@ -1022,6 +1040,8 @@ def resolve_binary(root, name):
 def mode_args(root, args):
     if args.mode == "pythia":
         return ["--l2c_prefetcher_types=scooby", "--config=%s" % (root / "config/pythia.ini")]
+    if args.mode == "bingo":
+        return ["--l2c_prefetcher_types=bingo", "--config=%s" % (root / "config/bingo.ini")]
     if args.mode in ("none", "ipcp"):      # IPCP binaries do not use the multi/Pythia prefetcher knobs
         return ["--config=%s" % (root / "config/nopref.ini")]
     return []   # custom: everything comes from --extra-opts
@@ -1323,12 +1343,14 @@ def main():
                         "that prints the LLC blocks owned by each core; it does not change any simulated result)")
     b.add_argument("--occupancy-interval", type=int, default=10000,
                    help="--build: LLC occupancy is sampled every this many cycles after warm-up")
-    b.add_argument("--mode", choices=["pythia", "ipcp", "none", "custom"], default=None,
+    b.add_argument("--mode", choices=["pythia", "ipcp", "bingo", "none", "custom"], default=None,
                    help="pythia: --l2c_prefetcher_types=scooby + config/pythia.ini; none: config/nopref.ini; "
                         "custom: only --extra-opts.  Default: pythia (or what --experiment implies)")
     b.add_argument("--extra-opts", default="", help="extra simulator options, e.g. '--config=/path/x.ini'")
     b.add_argument("--no-verify", action="store_true", help="skip the LLC-geometry check (not recommended)")
     m = ap.add_argument_group("mixes")
+    m.add_argument("--dram-channels", type=int, default=0, help="DRAM channels of the binary (power of 2; 0 = the build "
+                   "script's default: 1 channel for 1-2 cores, 2 above); the binary name gets the suffix -ch<N>")
     m.add_argument("--cores", type=int, default=4, help="cores of the simulated system (1, 4, 8, ...); != 4 needs --mixes-csv")
     m.add_argument("--mixes-csv", type=Path, default=None, help="read the mixes from this CSV (columns of --write-mixes) "
                    "instead of generating the 50 four-core mixes")
@@ -1349,6 +1371,8 @@ def main():
     args.extra_opts = args.extra_opts.split()
     global NCORES
     NCORES = args.cores
+    if args.dram_channels and args.dram_channels & (args.dram_channels - 1):
+        ap.error("--dram-channels must be a power of 2")
     if args.list_experiments:
         print_experiments(args)
         return
