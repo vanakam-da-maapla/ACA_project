@@ -39,8 +39,3 @@ cmake --build libbf/build -j
 python3 scripts/eval_coord.py --dry-run   # lists the planned evaluation runs
 ```
 
-## Team
-Madhur Vaidya, Anandu Gagarin and Shanmugavignesh, IIT Hyderabad.
-
-## Credits
-Based on [ChampSim](https://github.com/ChampSim/ChampSim) and [Pythia](https://github.com/CMU-SAFARI/Pythia). See `LICENSE` and `LICENSE.champsim`.
