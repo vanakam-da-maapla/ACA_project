@@ -1,3 +1,34 @@
+# Coordinated Prefetch Throttling and LLC Capacity Allocation
+
+Prefetching and last-level cache (LLC) capacity interact: how much each helps depends on the workload. The goal of this project is to coordinate the two.
+
+Built on the [ChampSim](https://github.com/ChampSim/ChampSim) trace-based simulator.
+
+## Current stage: workload characterization
+A sweep script measures performance across:
+- **LLC ways:** 1, 2, 4, 8, 16, 32
+- **IP-stride prefetch degree:** 0 (off), 1, 2, 4, 6, 8
+- **Workloads:** SPEC CPU traces (pointer-chasing, streaming, branch-heavy, floating-point)
+- **Fixed setup:** single core, SRRIP replacement, 50M warm-up and 250M simulated instructions
+
+Results are collected into an Excel workbook that records IPC and LLC misses, and classifies workloads by cache and prefetch benefit.
+
+**Next step:** use this data to design and evaluate a coordinated throttling and allocation policy.
+
+## Run
+Download the DPC-3 traces (large), then run the sweep. It rebuilds the simulator for each configuration.
+```bash
+cd scripts && ./download_dpc3_traces.sh && cd ..
+PARALLEL_JOBS=8 bash scripts/run_char_workloads.sh
+pip install openpyxl
+python3 scripts/make_characterization_excel.py
+```
+
+## Credits
+ChampSim is the work of its original authors; see `LICENSE`.
+
+**Skills:** computer architecture, cache and prefetcher analysis, simulation, experiment automation
+
 <p align="center">
   <h1 align="center"> ChampSim </h1>
   <p> ChampSim is a trace-based simulator for a microarchitecture study. You can sign up to the public mailing list by sending an empty mail to champsim+subscribe@googlegroups.com. Traces for the 3rd Data Prefetching Championship (DPC-3) can be found from here (https://dpc3.compas.cs.stonybrook.edu/?SW_IS). A set of traces used for the 2nd Cache Replacement Championship (CRC-2) can be found from this link. (http://bit.ly/2t2nkUj) <p>
